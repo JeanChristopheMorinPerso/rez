@@ -2,6 +2,8 @@
 # Copyright Contributors to the Rez Project
 
 
+"""Test the optional Rust PubGrub solver."""
+
 from importlib.util import find_spec
 import unittest
 from unittest.mock import patch
