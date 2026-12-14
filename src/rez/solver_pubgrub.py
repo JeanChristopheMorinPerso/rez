@@ -7,6 +7,7 @@
 from rez.config import config
 from rez.exceptions import PackageFamilyNotFoundError, PackageNotFoundError, RezSystemError
 from rez.solver import (
+    DependencyConflict, DependencyConflicts,
     FailureReason, Solver as RezSolver, SolverStatus, _PackageEntry,
     _PackageScope, _PackageVariantSlice,
 )
@@ -49,40 +50,84 @@ class _Catalogue:
         self.cells = {}
         self.edges = {}
         self.missing = {}
-        self.required = solver.request_list
-        self._expand_roots()
+        self.expanded = set()
+        self.slices = {}
+        self.root_failure = None
+        # Rez finishes extraction before reducing. Interleaving the two
+        # lets a newly exposed dependency jump ahead of earlier scopes.
+        self.required = self._expand(solver.request_list, fixed=None)
+        self.expanded.clear()
+        if not self.root_failure:
+            self.required = self._expand(self.required, fixed=self.required)
 
-    def _expand_roots(self):
-        # Mirror Rez's breadth-first scope order without guessing a variant.
-        # extract() unions the ranges for a dependency shared by *every*
-        # candidate. These are unconditional facts, even after backtracking.
-        expanded = set()
-        while True:
+    def _common_dependencies(self, req, fixed, mandatory):
+        # Reuse the exhausted slice when its range hasn't changed. Reduction
+        # returns a fresh slice if it exposes anything else to extract.
+        family = self.slices.get(req)
+        if family is None:
+            try:
+                family = self.solver._get_variant_slice(req.name, req.range)
+            except PackageFamilyNotFoundError:
+                return  # _edge applies the configured missing-family policy.
+        if not family:
+            # Adding a missing scope raises; narrowing an existing root fails.
+            if mandatory and self.solver.request_list.get(req.name) is None:
+                raise PackageNotFoundError("Package could not be found: %s" % req)
+            return
+
+        # A reduction can expose additional shared dependencies. Skip it
+        # when every possible target is already common or mandatory.
+        if (fixed is not None and len(family) > 1
+                and family.fam_requires - family.common_fams - fixed.names):
+            for name in family.fam_requires:
+                constraint = fixed.get(name)
+                if constraint and name != req.name:
+                    family, _ = family.reduce_by(constraint)
+                    if not family:
+                        return  # Leave the conflicting edges to PubGrub.
+        while family.extractable:
+            family, dep = family.extract()
+            yield dep
+        if fixed is None:
+            self.slices[req] = family
+
+    def _expand(self, requests, fixed, source=None):
+        # Reserve priorities breadth-first, as Rez does after splitting a
+        # scope. Only the first visit needs lookahead. Even on backtracking
+        # every candidate still contributes all its direct dependencies.
+        pending = requests
+        while pending:
             extra = []
-            for req in self.required:
-                if req.conflict or req.name.startswith('.') or req.name in expanded:
+            for req in pending:
+                if req.conflict or req.name.startswith('.') or req.name in self.expanded:
                     continue
                 if not self.solver._do_callback():
                     raise _Cancelled
-                expanded.add(req.name)
-                try:
-                    family = self.solver._get_variant_slice(req.name, req.range)
-                except PackageFamilyNotFoundError:
-                    # _edge applies the configured missing-family policy.
-                    continue
-                # Rez raises when adding a new mandatory scope, but narrowing
-                # an existing root to an empty domain is a normal conflict.
-                if family is None and self.solver.request_list.get(req.name) is None:
-                    raise PackageNotFoundError("Package could not be found: %s" % req)
-                while family and family.extractable:
-                    family, dep = family.extract()
-                    extra.append(dep)
+                self.expanded.add(req.name)
+                self.rank.setdefault(req.name, len(self.rank))
+                if source is None:
+                    req = requests.get(req.name)
+                else:
+                    root = fixed.get(req.name)
+                    if root:
+                        req = root.merged(req)
+                        if req is None:
+                            continue
+                for dep in self._common_dependencies(req, fixed, source is None):
+                    if dep.name != source:
+                        extra.append(dep)
             if not extra:
-                return
-            merged = RequirementList(list(self.required) + extra)
+                break
+            pending = RequirementList(extra)
+            if pending.conflict:
+                if source is None:
+                    self.root_failure = DependencyConflicts([DependencyConflict(*pending.conflict)])
+                break
+            merged = RequirementList(list(requests) + list(pending))
             if merged.conflict:
-                return  # Keep the conflicting edges for the native derivation.
-            self.required = merged
+                break
+            requests = merged
+        return requests
 
     def _load(self, name):
         # Only immutable root restrictions may shrink the domain. A different
@@ -91,11 +136,12 @@ class _Catalogue:
         allowed = VersionRange()
         if root and root.range is not None:
             allowed = allowed - root.range if root.conflict else root.range
-        try:
-            family = self.solver._get_variant_slice(name, allowed) if allowed is not None else None
-        except PackageFamilyNotFoundError as exc:
-            self.missing[name] = exc
-            family = None
+        family = self.slices.get(root)
+        if family is None and allowed is not None:
+            try:
+                family = self.solver._get_variant_slice(name, allowed)
+            except PackageFamilyNotFoundError as exc:
+                self.missing[name] = exc
         groups = self.groups[name] = []
         values = self.entries[name] = [None]  # ID zero witnesses optional absence.
         if family:
@@ -156,17 +202,20 @@ class _Catalogue:
         if not candidate or name.startswith('.'):
             return []
         if name == '<request>':
+            self.expanded = set(self.required.names)
             return [self._edge(r) for r in self.required
                     if not r.conflict or r.name.startswith('.') and r.range is not None]
         variant = self._variant(name, candidate)
-        deps = sorted(variant.requires_list, key=lambda r: r.name)
+        deps = variant.requires_list
         # Reject a branch contradicted by a root before loading missing siblings.
         for req in deps:
             root = self.required.get(req.name)
             if root and req.conflicts_with(root):
                 self.conflicts.append((variant, req, root))
                 return [(req.name, self.rank[req.name], [])]
-        return [self._edge(r) for r in deps if r.range is not None]
+        # These implications belong only to this candidate, so PubGrub
+        # retracts them together when it chooses another version or variant.
+        return [self._edge(r) for r in self._expand(deps, self.required, name) if r.range is not None]
 
     def scopes(self, pins):
         # Follow positive edges only; optional decisions cannot install packages.
@@ -193,6 +242,8 @@ class _Catalogue:
 
 
 class PubGrubSolver(RezSolver):
+    cache_version = 2  # Dynamic family priorities change the preferred solution.
+
     def reset(self):
         super().reset()
         self.abort_reason = self.callback_return = None
@@ -225,7 +276,7 @@ class PubGrubSolver(RezSolver):
                 report += '\nRoot conflicts:\n' + '\n'.join(
                     '%s requires %s, incompatible with %s' % conflict
                     for conflict in catalogue.conflicts)
-            phase.failure_reason = _NoSolution(report, self.request_list)
+            phase.failure_reason = catalogue.root_failure or _NoSolution(report, self.request_list)
             phase.status = SolverStatus.failed
         else:
             phase.scopes = list(catalogue.scopes(pins))

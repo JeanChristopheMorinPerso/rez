@@ -421,8 +421,9 @@ class Resolver(object):
 
         if timestamped and self.timestamp:
             t.append(self.timestamp)
-        if config.solver_backend != "rez":
-            t.extend([config.solver_backend, config.variant_select_mode,
+        if config.solver_backend == "pubgrub-rs":
+            from rez.solver_pubgrub import PubGrubSolver
+            t.extend([config.solver_backend, PubGrubSolver.cache_version, config.variant_select_mode,
                       config.error_on_missing_variant_requires])
 
         return str(tuple(t))

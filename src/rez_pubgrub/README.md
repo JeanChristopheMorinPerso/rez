@@ -16,11 +16,17 @@ extension raises an error on a fresh solve. There is no legacy search fallback.
 
 ## What participates in search
 
-`rez.solver_pubgrub` uses Rez's loader, filters and orderers. Starting with the
-requested families, it visits each mandatory family once and extracts the
-dependencies shared by every candidate. Each such dependency allows the union
-of its ranges. This gives PubGrub a breadth-first starting order similar to
-Rez's scope order. Other families enter search on demand.
+`rez.solver_pubgrub` uses Rez's loader, filters and orderers. It first ranks
+requested families and their common dependencies breadth-first. It then checks
+which additional dependencies become mandatory when it rules out candidates
+incompatible with those requests. Doing this in two passes keeps newly exposed
+families behind the ones Rez would already have discovered.
+
+During search, the first visit to a new family looks ahead through its common
+dependencies. Each dependency allows the union of the remaining candidates'
+ranges. These extra constraints belong to the candidate that introduced them,
+so they disappear if PubGrub backtracks. The discovery priorities persist.
+Every candidate always supplies its own direct requirements.
 
 Rust runs `pubgrub::resolve`. Candidate IDs start at one, in preference order,
 with a contiguous block per release and one ID per physical variant. Rez sorts

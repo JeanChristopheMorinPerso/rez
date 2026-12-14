@@ -55,6 +55,37 @@ class TestPubGrub(TestBase):
         context = ResolvedContext(['tool', 'other'], package_paths=[path])
         self.assertEqual(str(context.get_resolved_package('tool').version), '1')
 
+    def test_dynamic_family_priority(self):
+        path = 'memory@pubgrub-priority'
+        releases = {
+            'app': {'2': ['bridge'], '1': []},
+            'bridge': {'1': ['a']},
+            'a': {'2': ['b-1'], '1': []},
+            'b': {'2': [], '1': []},
+            'launcher': {'2': ['b'], '1': []},
+            'tool': {'2': ['a'], '1': ['host-1']},
+            'host': {'2': [], '1': []},
+        }
+        package_repository_manager.get_repository(path).data = {
+            name: {v: dict(name=name, version=v, requires=deps) for v, deps in versions.items()}
+            for name, versions in releases.items()
+        }
+        for backend in ('rez', 'pubgrub-rs'):
+            config.override('solver_backend', backend)
+            for request in (
+                # Choosing app-2 makes weak a mandatory via bridge before deciding b.
+                ['~a-1+', 'app', 'b'],
+                # Eliminating tool-1 exposes a before launcher-2 introduces b.
+                ['launcher', 'tool', 'host-2'],
+            ):
+                with self.subTest(backend=backend, request=request):
+                    context = ResolvedContext(request, package_paths=[path])
+                    self.assertEqual(str(context.get_resolved_package('a').version), '2')
+                    self.assertEqual(str(context.get_resolved_package('b').version), '1')
+            # Backtracking from app-2 must withdraw the inferred requirement on a.
+            context = ResolvedContext(['app', '!a'], package_paths=[path])
+            self.assertEqual([p.qualified_name for p in context.resolved_packages], ['app-1[]'])
+
     def test_missing_required_release(self):
         path = 'memory@pubgrub-missing-release'
         package_repository_manager.get_repository(path).data = {
