@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright Contributors to the Rez Project
 
+
 """Optional Rust PubGrub search over lazily discovered Rez package families."""
 
 from rez.config import config

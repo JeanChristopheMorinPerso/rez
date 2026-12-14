@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright Contributors to the Rez Project
 
+
 from importlib.util import find_spec
 import unittest
 from unittest.mock import patch
