@@ -333,6 +333,10 @@ class SuiteVisibility_(Str):
         return Or(*(x.name for x in SuiteVisibility))
 
 
+class SolverBackend(Str):
+    schema = Or("rez", "pubgrub-rs")
+
+
 class VariantSelectMode_(Str):
     @cached_class_property
     def schema(cls):
@@ -533,6 +537,7 @@ config_schema = Schema({
     "read_package_cache":                           Bool,
     "write_package_cache":                          Bool,
     "env_var_separators":                           Dict,
+    "solver_backend":                               SolverBackend,
     "variant_select_mode":                          VariantSelectMode_,
     "package_filter":                               OptionalDictOrDictList,
     "package_orderers":                             OptionalDictOrDictList,

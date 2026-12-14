@@ -1,0 +1,13 @@
+[package]
+name = "rez-pubgrub"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "_rez_pubgrub"
+crate-type = ["cdylib"]
+
+[dependencies]
+pubgrub = "0.4"
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py38"] }

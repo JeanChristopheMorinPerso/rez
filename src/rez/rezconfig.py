@@ -424,6 +424,9 @@ prune_failed_graph = True
 # original request (burgle).
 variant_select_mode = "version_priority"
 
+# Set to "pubgrub-rs" to use the optional extension in src/rez_pubgrub.
+solver_backend = "rez"
+
 # One or more filters can be listed, each with a list of
 # exclusion and inclusion rules. These filters are applied to each package
 # during a resolve, and if any filter excludes a package, that package is not
