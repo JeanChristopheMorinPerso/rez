@@ -1,13 +1,103 @@
 // SPDX-License-Identifier: Apache-2.0
+// Copyright Contributors to the Rez Project
+
 use pubgrub::{
-    DefaultStringReporter, Dependencies, DependencyProvider, PackageResolutionStatistics,
-    PubGrubError, Ranges, Reporter, resolve,
+    Dependencies, DependencyProvider, DerivationTree, External, PackageResolutionStatistics,
+    PubGrubError, Ranges, Term, resolve,
 };
 use pyo3::prelude::*;
 use std::{cell::RefCell, cmp::Reverse, collections::HashMap};
 
 type Edge = (String, usize, Vec<(u32, u32)>);
-type Solution = (Option<HashMap<String, u32>>, Option<String>);
+type Solution = (Option<HashMap<String, u32>>, Option<Vec<ProofNode>>);
+type Tree = DerivationTree<String, Ranges<u32>, String>;
+type ProofTerm = (String, bool, Vec<(u32, u32)>);
+
+// The root is node zero. References keep shared subproofs shared instead of
+// recursively copying them into a potentially exponential Python tree.
+#[pyclass(frozen, get_all)]
+struct ProofNode {
+    kind: &'static str,
+    terms: Vec<ProofTerm>,
+    causes: Option<(usize, usize)>,
+}
+
+fn first_id(lo: &std::ops::Bound<u32>) -> Option<u32> {
+    use std::ops::Bound;
+    match lo {
+        Bound::Included(v) => Some(*v),
+        Bound::Excluded(v) => v.checked_add(1),
+        Bound::Unbounded => Some(0),
+    }
+}
+
+fn term(name: &str, positive: bool, ranges: &Ranges<u32>) -> ProofTerm {
+    use std::ops::Bound::*;
+    // Intersections can leave open intervals between adjacent integer IDs.
+    let spans = ranges
+        .iter()
+        .filter_map(|(lo, hi)| {
+            let first = first_id(lo)?;
+            let last = match hi {
+                Included(v) => *v,
+                Excluded(v) => v.checked_sub(1)?,
+                Unbounded => u32::MAX,
+            };
+            (first <= last).then_some((first, last))
+        })
+        .collect();
+    (name.to_owned(), positive, spans)
+}
+
+fn proof(tree: &Tree) -> Vec<ProofNode> {
+    let mut pending = vec![tree];
+    let mut ids = HashMap::new();
+    let mut nodes = Vec::new();
+    while let Some(&node) = pending.get(nodes.len()) {
+        let mut causes = None;
+        let (kind, terms) = match node {
+            Tree::External(External::FromDependencyOf(p, versions, dep, allowed)) => (
+                "dependency",
+                vec![term(p, true, versions), term(dep, false, allowed)],
+            ),
+            Tree::External(External::NoVersions(p, versions)) => {
+                ("unavailable", vec![term(p, true, versions)])
+            }
+            Tree::External(External::NotRoot(p, v)) => {
+                ("root", vec![(p.clone(), false, vec![(*v, *v)])])
+            }
+            Tree::External(External::Custom(..)) => {
+                unreachable!("provider only returns available dependencies")
+            }
+            Tree::Derived(derived) => {
+                let [left, right] = [&derived.cause1, &derived.cause2].map(|child| {
+                    *ids.entry(std::sync::Arc::as_ptr(child)).or_insert_with(|| {
+                        pending.push(child.as_ref());
+                        pending.len() - 1
+                    })
+                });
+                causes = Some((left, right));
+                (
+                    "derived",
+                    derived
+                        .terms
+                        .iter()
+                        .map(|(name, t)| match t {
+                            Term::Positive(vs) => term(name, true, vs),
+                            Term::Negative(vs) => term(name, false, vs),
+                        })
+                        .collect(),
+                )
+            }
+        };
+        nodes.push(ProofNode {
+            kind,
+            terms,
+            causes,
+        });
+    }
+    nodes
+}
 
 struct Provider<'py> {
     catalogue: Bound<'py, PyAny>,
@@ -37,13 +127,8 @@ impl DependencyProvider for Provider<'_> {
 
     fn choose_version(&self, _: &String, range: &Self::VS) -> PyResult<Option<u32>> {
         // All incoming dependency ranges are bounded by the physical catalogue.
-        use std::ops::Bound::*;
         Ok(range.iter().find_map(|(lo, _)| {
-            let id = match lo {
-                Included(v) => *v,
-                Excluded(v) => v.checked_add(1)?,
-                Unbounded => 0,
-            };
+            let id = first_id(lo)?;
             range.contains(&id).then_some(id)
         }))
     }
@@ -83,9 +168,7 @@ fn solve(catalogue: Bound<'_, PyAny>) -> PyResult<Solution> {
     };
     match resolve(&provider, "<request>".to_string(), 1u32) {
         Ok(pins) => Ok((Some(pins.into_iter().collect()), None)),
-        Err(PubGrubError::NoSolution(tree)) => {
-            Ok((None, Some(DefaultStringReporter::report(&tree))))
-        }
+        Err(PubGrubError::NoSolution(tree)) => Ok((None, Some(proof(&tree)))),
         Err(
             PubGrubError::ErrorRetrievingDependencies { source, .. }
             | PubGrubError::ErrorChoosingVersion { source, .. },
@@ -96,5 +179,6 @@ fn solve(catalogue: Bound<'_, PyAny>) -> PyResult<Solution> {
 
 #[pymodule]
 fn _rez_pubgrub(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<ProofNode>()?;
     module.add_function(wrap_pyfunction!(solve, module)?)
 }

@@ -39,6 +39,34 @@ restarts with the finer partition. The context gets the actual intersection.
 Rez finalises the positively reachable selection, checks cycles and orders
 packages. It can choose different valid versions and variants when its usual
 split order differs from PubGrub's. Missing metadata may also surface in a
-different order. Native failure reports use candidate IDs, not Rez's reduction
-history. Cancellation is cooperative during discovery and dependency calls;
+different order. Cancellation is cooperative during discovery and dependency calls;
 one native search is one Rez step, so `max_fails` cannot limit native backtracks.
+
+## Failure diagnostics
+
+When resolution fails, Rust returns a list of proof nodes. Node zero is the
+conclusion. Derived nodes refer to two causes by index. Each term identifies
+a family, its polarity and inclusive candidate intervals. Integer gaps do not
+represent missing Rez releases.
+
+Python tracks which package introduced each requirement, including indirect
+requirements inferred while trying a variant. Only after an unsuccessful search
+does it reconstruct the scopes and check proof edges against the original
+metadata. It uses `DependencyConflicts` for incompatible extractions and
+`TotalReduction` when a constraint eliminates every variant in a family.
+When several decisions conflict jointly, `IncompatibleDependencies` shows
+the alternatives cited by the proof. These can differ from the single branch
+shown by Rez. All three use Rez's graph renderer and `prune_failed_graph`.
+
+To compare both backends, run the following from the checkout in a development
+environment with Python 3.12+ and Graphviz installed. Omit `--render` to save
+only DOT graphs and JSON without Graphviz. Use a new output directory.
+
+```sh
+python src/rez_pubgrub/benchmark_failures.py failure-results --render
+```
+
+`results.json` compares messages, failure classes, involved requirements,
+CLI paths, node labels and labelled edges with pruning on and off. Use the
+paired results to investigate differences. The single timings are diagnostic
+samples, not a speed comparison.

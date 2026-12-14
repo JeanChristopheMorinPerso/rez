@@ -9,13 +9,14 @@ import unittest
 from unittest.mock import patch
 
 from rez.config import config
-from rez.exceptions import PackageNotFoundError
+from rez.exceptions import PackageFamilyNotFoundError, PackageNotFoundError
 from rez.package_repository import package_repository_manager
 from rez.resolved_context import ResolvedContext
 from rez.resolver import Resolver
 from rez.solver import Solver, SolverCallbackReturn, SolverStatus
 from rez.solver_pubgrub import PubGrubSolver
 from rez.tests.util import TestBase
+from rez.utils.resolve_graph import failure_detail_from_graph
 from rez.version import Requirement
 
 
@@ -98,6 +99,49 @@ class TestPubGrub(TestBase):
                 ResolvedContext(['app'], package_paths=[path])
             # A conflicting explicit request instead yields a failed context.
             self.assertFalse(ResolvedContext(['app', 'lib-1'], package_paths=[path]).success)
+
+    def test_failure_diagnostics(self):
+        for request in (['pyodd<2', 'python-2.7'], ['pyfoo-3.1', '~python-2.5'],
+                        ['bahish', 'pybah<5'], ['pybah-4', 'pyfoo-3.0']):
+            for prune in (True, False):
+                with self.subTest(request=request, prune=prune):
+                    reqs = [Requirement(r) for r in request + ['nada']]
+                    expected = Solver(reqs, self.paths, prune_unfailed=prune)
+                    actual = PubGrubSolver(reqs, self.paths, prune_unfailed=prune)
+                    expected.solve()
+                    with patch.object(Solver, 'solve_step', side_effect=AssertionError('legacy search')):
+                        actual.solve()
+                    self.assertEqual(actual.status, SolverStatus.failed)
+                    self.assertEqual(actual.failure_reason(), expected.failure_reason())
+                    self.assertEqual(actual.failure_packages(), expected.failure_packages())
+                    graph = actual.get_fail_graph()
+                    self.assertEqual(failure_detail_from_graph(graph),
+                                     failure_detail_from_graph(expected.get_fail_graph()))
+                    labels = [dict(graph.node_attributes(n))['label'] for n in graph.nodes()]
+                    self.assertEqual('nada' in labels, not prune)
+                    self.assertNotIn('nada', [r.name for r in actual.failure_packages()])
+
+    def test_failed_alternatives_preserve_indirect_requirements(self):
+        path = 'memory@pubgrub-branches'
+        package_repository_manager.get_repository(path).data = {
+            'app': {'1': dict(name='app', version='1', variants=[['bridge'], ['plugin']])},
+            'bridge': {'1': dict(name='bridge', version='1', requires=['lib-1'])},
+            'plugin': {'1': dict(name='plugin', version='1', requires=['lib-2'])},
+            'lib': {v: dict(name='lib', version=v) for v in ('1', '2', '3')},
+        }
+        config.override('solver_backend', 'pubgrub-rs')
+        context = ResolvedContext(['app', 'lib-3'], package_paths=[path])
+        self.assertIn('app-1[0] requires bridge --> lib-1', context.failure_description)
+        self.assertIn('app-1[1] requires plugin --> lib-2', context.failure_description)
+        self.assertNotIn('<request>', context.failure_description)
+        graph = context.graph()
+        self.assertEqual(sum(graph.edge_label(e) == 'CONFLICT' for e in graph.edges()), 2)
+
+    def test_missing_requester(self):
+        config.override('solver_backend', 'pubgrub-rs')
+        config.override('error_on_missing_variant_requires', True)
+        with self.assertRaisesRegex(PackageFamilyNotFoundError, 'noexist, was required by: missing_variant_requires'):
+            ResolvedContext(['missing_variant_requires'])
 
     def test_abort_then_reset(self):
         solver = PubGrubSolver([Requirement('pyfoo')], self.paths,

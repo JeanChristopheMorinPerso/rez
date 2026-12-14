@@ -32,17 +32,13 @@ class TestResolveGraph(TestBase):
         }
         '''
         graph = rez.utils.graph_utils.read_graph_from_string(g)
-        # strip extra quoting from fill color
-        for k, v in graph.node_attr.items():
-            for index, a in enumerate(v):
-                if a[0] == "fillcolor":
-                    stripped_color = a[1].strip("'").strip('"')
-                    v[index] = ("fillcolor", stripped_color)
-
-        # attempt to graph result
         result = resolve_graph.failure_detail_from_graph(graph)
         self.assertTrue("foo-1 --> foo-1.0.0 --> bar-0.0.1 --> !foo-1.0.0" in result)
         self.assertTrue("bar --> bar-0.0.1 --> !foo-1.0.0" in result)
+
+        saved = rez.utils.graph_utils.write_compacted(graph)
+        restored = rez.utils.graph_utils.read_graph_from_string(saved)
+        self.assertEqual(resolve_graph.failure_detail_from_graph(restored), result)
 
 
 if __name__ == '__main__':

@@ -276,6 +276,41 @@ class DependencyConflicts(FailureReason):
         return ' '.join(("(%s)" % str(x)) for x in self.conflicts)
 
 
+class IncompatibleDependencies(FailureReason):
+    """A set of alternatives that cannot be satisfied together.
+
+    Unlike TotalReduction, no single requirement necessarily rules out all
+    candidates. Each path starts at a physical variant and follows requirements.
+    """
+    def __init__(self, paths: list[tuple[PackageVariant, tuple[Requirement, ...]]],
+                 constraints: list[Requirement]) -> None:
+        self.paths = paths
+        self.constraints = constraints
+
+    def involved_requirements(self) -> list[Requirement]:
+        requests = self.constraints[:]
+        for variant, path in self.paths:
+            requests.append(Requirement.construct(variant.name, VersionRange.from_version(variant.version)))
+            requests.extend(path)
+        return list(dict.fromkeys(requests))
+
+    def description(self) -> str:
+        if not self.paths:
+            return 'No available packages satisfy: %s' % ' '.join(map(str, self.constraints))
+        lines = ['No compatible combination of package dependencies:']
+        for variant, path in self.paths:
+            lines.append('  %s requires %s' % (variant, ' --> '.join(map(str, path))))
+        if self.constraints:
+            lines.append('Required: %s' % ' '.join(map(str, self.constraints)))
+        return '\n'.join(lines)
+
+    __str__ = description
+
+    def __eq__(self, other: object) -> bool:
+        return (isinstance(other, IncompatibleDependencies)
+                and self.paths == other.paths and self.constraints == other.constraints)
+
+
 class Cycle(FailureReason):
     """The solve contains a cyclic dependency."""
     def __init__(self, packages: list[VersionedObject]) -> None:
@@ -1809,6 +1844,42 @@ class _ResolvePhase(_Common):
                         failure_nodes.add(id1)
                         failure_nodes.add(id2)
                         failure_nodes.add(id3)
+            elif isinstance(fr, IncompatibleDependencies):
+                # Preserve individual candidate paths even when several
+                # alternatives have the same dependency. Only draw a pairwise
+                # conflict when the target scope really excludes that request.
+                joint = None
+                candidates = {}
+                for variant, path in fr.paths:
+                    label = str(variant)
+                    if label not in candidates:
+                        parent = scope_nodes.get(variant.name)
+                        if parent and scopes[variant.name]._get_solved_variant() is variant:
+                            candidates[label] = parent
+                        else:
+                            candidates[label] = _add_node(label, node_color, 'filled')
+                            if parent:
+                                _add_edge(parent, candidates[label])
+                    src = candidates[label]
+                    for req in path:
+                        dest = _add_node(str(req), node_color, 'filled')
+                        _add_edge(src, dest)
+                        src = dest
+                    target = scopes.get(path[-1].name)
+                    if target and path[-1].conflicts_with(target.package_request):
+                        dest = scope_nodes[target.package_name]
+                    else:
+                        if joint is None:
+                            joint = _add_node('No compatible combination', node_color, 'filled')
+                        dest = joint
+                    _add_conflict_edge(src, dest)
+                    failure_nodes.update((src, dest))
+                if not fr.paths:
+                    for req in fr.constraints:
+                        src = _add_request_node(req)
+                        dest = _add_node('No matching package', node_color, 'filled')
+                        _add_conflict_edge(src, dest)
+                        failure_nodes.update((src, dest))
             elif isinstance(fr, Cycle):
                 for i, pkg in enumerate(fr.packages):
                     id1 = scope_nodes[pkg.name]

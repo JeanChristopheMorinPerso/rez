@@ -109,7 +109,8 @@ def _iter_init_request_nodes(graph):
     request_color = "#FFFFAA"  # NOTE: the color code is hardcoded in `solver`
     for node, attrs in graph.node_attr.items():
         for at in attrs:
-            if at[0] == "fillcolor" and at[1] == request_color:
+            # Graphs read from DOT or a saved context retain attribute quotes.
+            if at[0] == "fillcolor" and at[1].strip("'\"") == request_color:
                 yield node
 
 

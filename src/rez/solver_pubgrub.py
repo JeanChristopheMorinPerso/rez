@@ -4,32 +4,16 @@
 
 """Optional Rust PubGrub search over lazily discovered Rez package families."""
 
+from __future__ import annotations
+
 from rez.config import config
 from rez.exceptions import PackageFamilyNotFoundError, PackageNotFoundError, RezSystemError
 from rez.solver import (
-    DependencyConflict, DependencyConflicts,
-    FailureReason, Solver as RezSolver, SolverStatus, _PackageEntry,
-    _PackageScope, _PackageVariantSlice,
+    DependencyConflict, DependencyConflicts, IncompatibleDependencies,
+    Solver as RezSolver, SolverStatus, TotalReduction, _PackageEntry, _PackageScope,
+    _PackageVariantSlice,
 )
-from rez.vendor.pygraph.classes.digraph import digraph
 from rez.version import Requirement, RequirementList, VersionRange
-
-
-class _NoSolution(FailureReason):
-    def __init__(self, report, roots):
-        self.report = report
-        self.roots = roots
-
-    def involved_requirements(self):
-        return list(self.roots)
-
-    def description(self):
-        return self.report
-
-    __str__ = description
-
-    def __eq__(self, other):
-        return isinstance(other, _NoSolution) and self.report == other.report
 
 
 class _Refine(Exception):
@@ -46,10 +30,12 @@ class _Catalogue:
         self.rank = {r.name: i for i, r in enumerate(solver.request_list)}
         self.groups = {}
         self.entries = {}
-        self.conflicts = []
+        self.extractions = {}
+        self.implications = {}
+        self.intersection_conflict = None
         self.cells = {}
         self.edges = {}
-        self.missing = {}
+        self.missing = set()
         self.expanded = set()
         self.slices = {}
         self.root_failure = None
@@ -114,8 +100,15 @@ class _Catalogue:
                         if req is None:
                             continue
                 for dep in self._common_dependencies(req, fixed, source is None):
-                    if dep.name != source:
-                        extra.append(dep)
+                    if source is None:
+                        self.extractions[req.name, dep.name] = dep
+                    elif dep.name == source[0]:
+                        continue
+                    else:
+                        # The native edge skips the intermediate family. Keep
+                        # its original requirement for this candidate only.
+                        self.implications.setdefault(source, []).append((req.name, dep))
+                    extra.append(dep)
             if not extra:
                 break
             pending = RequirementList(extra)
@@ -125,6 +118,8 @@ class _Catalogue:
                 break
             merged = RequirementList(list(requests) + list(pending))
             if merged.conflict:
+                if source is None:
+                    self.intersection_conflict = merged.conflict[1]
                 break
             requests = merged
         return requests
@@ -140,8 +135,8 @@ class _Catalogue:
         if family is None and allowed is not None:
             try:
                 family = self.solver._get_variant_slice(name, allowed)
-            except PackageFamilyNotFoundError as exc:
-                self.missing[name] = exc
+            except PackageFamilyNotFoundError:
+                self.missing.add(name)
         groups = self.groups[name] = []
         values = self.entries[name] = [None]  # ID zero witnesses optional absence.
         if family:
@@ -172,7 +167,7 @@ class _Catalogue:
         return [(i, i + 1) for i, cell in enumerate(parts, 1)
                 if cell.intersects(req.range) != req.conflict]
 
-    def _edge(self, req):
+    def _edge(self, req, source=None):
         if req in self.edges:
             return self.edges[req]
         name = req.name
@@ -182,7 +177,15 @@ class _Catalogue:
             if name not in self.groups:
                 self._load(name)
             if name in self.missing and not req.conflict and config.error_on_missing_variant_requires:
-                raise self.missing[name]
+                if source is None:
+                    parents = [p for p, target in self.extractions if target == name]
+                else:
+                    parents = [p for p, dep in self.implications.get(source, ()) if dep.name == name]
+                    if not parents:
+                        parents = [source[0]]
+                raise PackageFamilyNotFoundError(
+                    'package family not found: %s, was required by: %s (searched: %s)'
+                    % (name, ', '.join(parents), '; '.join(self.solver.package_paths)))
             spans = [(lo, hi) for version, lo, hi in self.groups[name]
                      if (version in req.range) != req.conflict]
         runs = [(0, 1)] if req.conflict else []
@@ -211,11 +214,75 @@ class _Catalogue:
         for req in deps:
             root = self.required.get(req.name)
             if root and req.conflicts_with(root):
-                self.conflicts.append((variant, req, root))
                 return [(req.name, self.rank[req.name], [])]
         # These implications belong only to this candidate, so PubGrub
         # retracts them together when it chooses another version or variant.
-        return [self._edge(r) for r in self._expand(deps, self.required, name) if r.range is not None]
+        source = (name, candidate)
+        return [self._edge(r, source) for r in self._expand(deps, self.required, source) if r.range is not None]
+
+    def _proof_paths(self, proof):
+        # A proof can combine multiple physical variants into one range, even
+        # when their original Rez requests differed but encoded the same set.
+        for node in proof:
+            if node.kind != 'dependency':
+                continue
+            (name, _, spans), (target, _, _) = node.terms
+            if name == '<request>':
+                continue
+            for lo, hi in spans:
+                for candidate in range(lo, hi + 1):
+                    variant = self._variant(name, candidate)
+                    # Recover the chain behind a propagated dependency. Each
+                    # intermediate family was expanded once, breadth-first.
+                    paths: dict[str, tuple[Requirement, ...]] = {r.name: (r,) for r in variant.requires_list}
+                    if target in paths:
+                        yield variant, paths[target]
+                    for parent, dep in self.implications.get((name, candidate), ()):
+                        path = paths[parent] + (dep,)
+                        paths.setdefault(dep.name, path)
+                        if dep.name == target:
+                            yield variant, path
+
+    def failure(self, phase, proof):
+        # Restore the scopes and extraction edges only on failure. No legacy
+        # phase search, splitting or replay of the native decisions is needed.
+        scopes = {s.package_name: s for s in phase.scopes}
+        unavailable = []
+        for req in self.required:
+            if not req.conflict and not req.name.startswith('.') and not self.groups[req.name]:
+                unavailable.append(req)
+                continue
+            if req.name not in scopes or req != self.solver.request_list.get(req.name):
+                scopes[req.name] = _PackageScope(req, self.solver)
+        phase.scopes = list(scopes.values())
+        phase.extractions = self.extractions
+        for parent, target in self.extractions:
+            if parent in scopes and scopes[parent].variant_slice:
+                scopes[parent].variant_slice.extracted_fams.add(target)
+
+        if self.root_failure:
+            return self.root_failure
+        if unavailable:
+            return IncompatibleDependencies([], unavailable)
+        dep = self.intersection_conflict
+        if dep is not None:
+            conflict = DependencyConflict(dep, scopes[dep.name].package_request)
+            return DependencyConflicts([conflict])
+
+        paths = sorted(self._proof_paths(proof), key=lambda item: (str(item[0]), str(item[1][-1])))
+        # Check only family pairs cited in the proof. A reduction is a valid
+        # explanation only if it rules out the entire source scope.
+        pairs = dict.fromkeys((variant.name, path[0].name) for variant, path in paths if len(path) == 1)
+        for parent, target in pairs:
+            if parent in scopes and target in scopes and parent != target:
+                remaining, reductions = scopes[parent].reduce_by(scopes[target].package_request)
+                if remaining is None:
+                    return TotalReduction(reductions)
+
+        names = {r.name for _, path in paths for r in path}
+        names.update(v.name for v, _ in paths)
+        constraints = [r for r in self.solver.request_list if r.name in names]
+        return IncompatibleDependencies(paths, constraints)
 
     def scopes(self, pins):
         # Follow positive edges only; optional decisions cannot install packages.
@@ -263,30 +330,18 @@ class PubGrubSolver(RezSolver):
             catalogue = _Catalogue(self)
             while True:
                 try:
-                    pins, report = _rez_pubgrub.solve(catalogue)
+                    pins, proof = _rez_pubgrub.solve(catalogue)
                     break
                 except _Refine:
-                    catalogue.conflicts.clear()
+                    catalogue.implications.clear()
         except _Cancelled:
             return
         self.solve_count += 1
         phase = self.phase_stack[-1]
         if pins is None:
-            if catalogue.conflicts:
-                report += '\nRoot conflicts:\n' + '\n'.join(
-                    '%s requires %s, incompatible with %s' % conflict
-                    for conflict in catalogue.conflicts)
-            phase.failure_reason = catalogue.root_failure or _NoSolution(report, self.request_list)
+            phase.failure_reason = catalogue.failure(phase, proof)
             phase.status = SolverStatus.failed
         else:
             phase.scopes = list(catalogue.scopes(pins))
             phase.status = SolverStatus.solved
             self.phase_stack[-1] = phase.finalise()
-
-    def get_fail_graph(self, failure_index=None):
-        reason = self.failure_reason(failure_index)
-        if not isinstance(reason, _NoSolution):
-            return super().get_fail_graph(failure_index)
-        graph = digraph()
-        graph.add_node('pubgrub', attrs=[('label', reason.description())])
-        return graph
