@@ -24,7 +24,7 @@ from inspect import ismodule
 import os
 import re
 import copy
-from typing import Any, Protocol, TypeVar, TYPE_CHECKING
+from typing import Any, Callable, Protocol, TypeVar, TYPE_CHECKING
 
 
 T = TypeVar("T")
@@ -623,6 +623,8 @@ class Config(object, metaclass=LazyAttributeMeta):
         self._sourced_filepaths: list[str] | None = None
         self.overrides = overrides or {}
         self.locked = locked
+        # Settings merged so far while config files are being loaded
+        self._loading_data: dict[str, Any] | None = None
 
     def get(self, key: str, default=None):
         """Get the value of a setting."""
@@ -798,7 +800,29 @@ class Config(object, metaclass=LazyAttributeMeta):
 
     @cached_property
     def _data_without_overrides(self):
-        data, self._sourced_filepaths = _load_config_from_filepaths(self.filepaths)
+        if self._loading_data is not None:
+            # A config file is reading a setting (eg via canonical_path) while
+            # it is being loaded: answer from the files loaded before it.
+            return self._loading_data
+
+        attrs = set(self.__dict__)
+
+        def set_loading_data(data):
+            # Drop values cached by reads from the previous file, as they may be
+            # stale. That file's result depends on the files before it, so it
+            # mustn't be reused by a config with other files.
+            cached = set(self.__dict__) - attrs
+            if cached:
+                _load_config_py.cache_clear()
+            for attr in cached:
+                delattr(self, attr)
+            self._loading_data = data
+
+        try:
+            data, self._sourced_filepaths = _load_config_from_filepaths(
+                self.filepaths, before_load=set_loading_data)
+        finally:
+            set_loading_data(None)
         return data
 
     @cached_property
@@ -1052,7 +1076,17 @@ def _load_config_yaml(filepath: str) -> dict[str, Any]:
     return doc
 
 
-def _load_config_from_filepaths(filepaths: list[str]) -> tuple[dict[str, Any], list[str]]:
+def _load_config_from_filepaths(
+    filepaths: list[str],
+    before_load: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Load and merge config files.
+
+    Args:
+        filepaths: Config files to load, in order.
+        before_load: Called with the settings merged so far before each file
+            is loaded.
+    """
     data = {}
     sourced_filepaths = []
     loaders = ((".py", _load_config_py),
@@ -1070,6 +1104,8 @@ def _load_config_from_filepaths(filepaths: list[str]) -> tuple[dict[str, Any], l
             if not os.path.isfile(filepath_with_ext):
                 continue
 
+            if before_load:
+                before_load(data)
             data_ = loader(filepath_with_ext)
 
             if filepath != root_config:

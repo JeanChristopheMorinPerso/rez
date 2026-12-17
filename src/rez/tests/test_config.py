@@ -326,6 +326,46 @@ class TestConfig(TestBase):
 
             self.assertEqual(config.image_viewer, "plain")
 
+    def test_config_file_reads_earlier_settings(self) -> None:
+        """Test that a config file can read settings set by earlier files.
+
+        A studio config that builds keys with canonical_path() reads
+        resolve_links_on_windows on Windows while the config is loading.
+        """
+        import tempfile
+        from rez.config import config
+        from rez.utils.filesystem import canonical_path
+
+        files = {
+            "studio.py": "warn_all = True\n",
+            "keys.py": (
+                "from rez.config import config\n"
+                "from rez.utils.filesystem import canonical_path\n"
+                "warn_none = config.default_cachable\n"
+                "default_cachable = config.warn_all\n"
+                "default_cachable_per_repository = {canonical_path(__file__): True}\n"
+            ),
+            "later.py": (
+                "from rez.config import config\n"
+                "debug_all = config.default_cachable\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                with open(os.path.join(tmp, name), "w") as f:
+                    f.write(text)
+
+            c = Config([self.root_config_file] + [os.path.join(tmp, name) for name in files],
+                       locked=True)
+            with _replace_config(c), unittest.mock.patch.object(sys, "platform", "win32"):
+                keys = config.default_cachable_per_repository
+                expected_key = canonical_path(os.path.join(tmp, "keys.py"))
+
+            self.assertEqual(keys, {expected_key: True})
+            self.assertTrue(c.default_cachable)  # read studio.py's value
+            self.assertFalse(c.warn_none)  # root default, read before keys.py set it
+            self.assertTrue(c.debug_all)  # read keys.py's value, not the cached root default
+
     def test_11_all_settings_declare_environment_variable_support(self) -> None:
         """Test that env_var_json_only and _parse_env_var are aligned and agree.
 
