@@ -24,6 +24,7 @@ from inspect import ismodule
 import os
 import re
 import copy
+import threading
 from typing import Any, Protocol, TypeVar, TYPE_CHECKING
 
 
@@ -1002,6 +1003,21 @@ def _replace_config(other):
         config._swap(other)  # revert config
 
 
+# Tracks rezconfig.py files being executed on the current thread, see
+# is_loading_config_py.
+_config_py_loading = threading.local()
+
+
+def is_loading_config_py() -> bool:
+    """True while a rezconfig.py file is being executed on this thread.
+
+    Code that a config file may call (such as
+    :func:`rez.utils.filesystem.canonical_path`) must not read settings then,
+    because reading a setting loads the config, which executes the file again.
+    """
+    return getattr(_config_py_loading, "depth", 0) > 0
+
+
 @lru_cache()
 def _load_config_py(filepath: str) -> dict[str, Any]:
     reserved = dict(
@@ -1020,12 +1036,15 @@ def _load_config_py(filepath: str) -> dict[str, Any]:
     result = {}
 
     with open(filepath) as f:
+        _config_py_loading.depth = getattr(_config_py_loading, "depth", 0) + 1
         try:
             code = compile(f.read(), filepath, 'exec')
             exec(code, g)
         except Exception as e:
             raise ConfigurationError("Error loading configuration from %s: %s"
                                      % (filepath, str(e)))
+        finally:
+            _config_py_loading.depth -= 1
 
     for k, v in g.items():
         if k != '__builtins__' \

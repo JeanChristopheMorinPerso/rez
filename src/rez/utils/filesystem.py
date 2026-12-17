@@ -726,8 +726,10 @@ def canonical_path(path: str, platform: "Platform | None" = None):
     # an OS-level behaviour of os.path.realpath, not a user-configurable choice.
     if sys.platform == "win32":
         # Lazy import avoids a circular dependency (config imports filesystem).
-        from rez.config import config  # noqa: PLC0415
-        if config.resolve_links_on_windows:
+        from rez.config import config, is_loading_config_py  # noqa: PLC0415
+        # A rezconfig.py may call canonical_path; reading the setting there
+        # would execute that file again, recursively. Use the default instead.
+        if not is_loading_config_py() and config.resolve_links_on_windows:
             path = _windows_realpath(path)
         else:
             # Default: abspath preserves the caller's path form (drive-letter

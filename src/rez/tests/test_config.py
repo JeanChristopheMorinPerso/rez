@@ -540,5 +540,32 @@ class TestDeprecations(TestBase, TempdirMixin):
         self.assertNotIn("RezDeprecationWarning", result.stderr)
 
 
+class TestConfigPyCallingCanonicalPath(TestBase, TempdirMixin):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.settings = {}
+        TempdirMixin.setUpClass()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        TempdirMixin.tearDownClass()
+
+    def test_canonical_path_in_config_py(self) -> None:
+        """A rezconfig.py can call canonical_path, which reads a setting on Windows."""
+        filepath = os.path.join(self.root, "rezconfig.py")
+        with open(filepath, "w") as f:
+            f.write(
+                "from rez.utils.filesystem import canonical_path\n"
+                "default_cachable_per_repository = {canonical_path(%r): True}\n"
+                % self.root
+            )
+
+        from rez.config import config
+        c = Config([get_module_root_config(), filepath])
+        with _replace_config(c), unittest.mock.patch.object(sys, "platform", "win32"):
+            value = config.default_cachable_per_repository
+        self.assertEqual(list(value.values()), [True])
+
+
 if __name__ == "__main__":
     unittest.main()
