@@ -22,6 +22,15 @@ import tempfile
 import traceback
 
 scenario = sys.argv[1]
+
+
+def annotate(level, msg):
+    # GitHub annotations are readable without repo admin rights, unlike logs.
+    if os.getenv("GITHUB_ACTIONS"):
+        print("::%s title=%s (py%d.%d %s)::%s" % (
+            level, scenario, sys.version_info[0], sys.version_info[1],
+            sys.platform, msg.replace("\n", " ")))
+
 tmp = tempfile.mkdtemp()  # on GitHub Windows runners this is an 8.3 short path
 repo = os.path.join(tmp, "StudioPkgs")
 os.makedirs(os.path.join(repo, "foo", "1.0"))
@@ -64,10 +73,18 @@ try:
     assert pkg.is_cachable is True, "per-repository setting did not match the repository"
 except BaseException:
     tb = traceback.format_exc()
+    depth = tb.count("Error loading configuration from")
+    last = tb.strip().splitlines()[-1]
     if len(tb) > 3000:  # a recursion traceback is huge; keep both ends
         tb = tb[:1500] + "\n[... %d chars elided ...]\n" % (len(tb) - 3000) + tb[-1500:]
     print(tb)
+    exc = sys.exc_info()[1]
+    summary = "%s; nested config loads in traceback: %d; last line: %s" % (
+        type(exc).__name__, depth, last[-300:])
     print("RESULT: FAIL (%s)" % scenario)
+    annotate("error", summary)
     sys.exit(1)
 
 print("RESULT: PASS (%s)" % scenario)
+annotate("notice", "PASS; location=%s; is_cachable=%s" % (
+    pkg.repository.location, pkg.is_cachable))

@@ -26,8 +26,10 @@ jobs:
     - name: reporter scenario (required)
       run: python .github/proof/config_canonical_path.py reporter
     - name: links_true scenario (informational)
+      if: ${{ !cancelled() }}
       continue-on-error: true
       run: python .github/proof/config_canonical_path.py links_true
     - name: raw scenario (informational)
+      if: ${{ !cancelled() }}
       continue-on-error: true
       run: python .github/proof/config_canonical_path.py raw
