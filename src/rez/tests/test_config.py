@@ -321,8 +321,13 @@ class TestConfig(TestBase):
                         "repository_key(%r): 'link', repository_key(%r): 'real'}\n"
                         % (link, real))
             c = Config([self.root_config_file, filepath], locked=True)
-            # load as the global config, as rez does with the studio rezconfig.py
-            with _replace_config(c), unittest.mock.patch.object(sys, "platform", "win32"):
+            # load as the global config, as rez does with the studio rezconfig.py.
+            # Faking win32 elsewhere: skip the Windows-only junction check
+            # (st_reparse_tag on Python < 3.12); the test uses a symlink.
+            with _replace_config(c), \
+                    unittest.mock.patch.object(sys, "platform", "win32"), \
+                    unittest.mock.patch("rez.utils.filesystem._is_link_or_junction",
+                                        os.path.islink):
                 return config.default_cachable_per_repository
 
         self.assertEqual(sorted(load("").values()), ["link", "real"])
