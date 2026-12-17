@@ -111,6 +111,20 @@ JSON formats are supported:
    # in rezconfig
    default_relocatable_per_package = DelayLoad('/svr/configs/rez_relocs.yaml')
 
+``DelayLoad`` also accepts a callable that takes no arguments. Rez calls it when
+the setting is first referenced, after all config files are loaded, so it can use
+rez APIs that read config. A config file must not read config while it is being
+loaded, and rez raises an error if it does:
+
+.. code-block:: python
+
+   # in rezconfig.py
+   from rez.utils.filesystem import canonical_path
+
+   default_cachable_per_repository = DelayLoad(lambda: {
+       canonical_path(r"P:\packages"): True,
+   })
+
 See :class:`.DelayLoad`.
 
 .. _configuring-rez-commandline-line:

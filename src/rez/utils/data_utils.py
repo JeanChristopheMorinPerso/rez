@@ -42,20 +42,39 @@ class ModifyList(object):
 
 
 class DelayLoad(object):
-    """Used in config to delay load a config value from anothe file.
+    """Used in config to delay load a config value from another file, or to
+    compute it with a callable once all config files are loaded.
 
     Supported formats:
 
     - yaml (``*.yaml``, ``*.yml``)
     - json (``*.json``)
+    - a callable taking no arguments, which can use rez APIs that read config
+      (such as :func:`rez.utils.filesystem.canonical_path`)
     """
     def __init__(self, filepath) -> None:
-        self.filepath = os.path.expanduser(filepath)
+        if callable(filepath):
+            self.func = filepath
+            self.filepath = None
+        else:
+            self.func = None
+            self.filepath = os.path.expanduser(filepath)
 
     def __str__(self) -> str:
-        return "%s(%s)" % (self.__class__.__name__, self.filepath)
+        source = self.filepath
+        if self.func is not None:
+            source = getattr(self.func, "__qualname__", repr(self.func))
+        return "%s(%s)" % (self.__class__.__name__, source)
 
     def get_value(self):
+        if self.func is not None:
+            try:
+                return self.func()
+            except Exception as e:
+                raise ValueError(
+                    "Error in %s: %s: %s" % (self, e.__class__.__name__, str(e))
+                ) from e
+
         def _yaml(contents):
             from rez.vendor import yaml
             return yaml.load(contents, Loader=yaml.FullLoader)

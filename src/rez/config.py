@@ -24,6 +24,7 @@ from inspect import ismodule
 import os
 import re
 import copy
+import threading
 from typing import Any, Protocol, TypeVar, TYPE_CHECKING
 
 
@@ -623,6 +624,7 @@ class Config(object, metaclass=LazyAttributeMeta):
         self._sourced_filepaths: list[str] | None = None
         self.overrides = overrides or {}
         self.locked = locked
+        self._loading_thread: int | None = None
 
     def get(self, key: str, default=None):
         """Get the value of a setting."""
@@ -798,7 +800,22 @@ class Config(object, metaclass=LazyAttributeMeta):
 
     @cached_property
     def _data_without_overrides(self):
-        data, self._sourced_filepaths = _load_config_from_filepaths(self.filepaths)
+        # A config file that reads config while it is being loaded (directly,
+        # or through a rez API such as canonical_path) would otherwise recurse
+        # forever, since nothing is cached until loading finishes.
+        thread_id = threading.get_ident()
+        if self._loading_thread == thread_id:
+            raise ConfigurationError(
+                "A config setting was read while config files were still "
+                "loading. To use a value derived from config (eg via rez APIs "
+                "such as canonical_path), wrap it in a DelayLoad, "
+                "eg: DelayLoad(lambda: ...)")
+
+        self._loading_thread = thread_id
+        try:
+            data, self._sourced_filepaths = _load_config_from_filepaths(self.filepaths)
+        finally:
+            self._loading_thread = None
         return data
 
     @cached_property
