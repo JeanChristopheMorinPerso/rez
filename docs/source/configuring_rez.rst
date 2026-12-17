@@ -113,6 +113,28 @@ JSON formats are supported:
 
 See :class:`.DelayLoad`.
 
+.. _configuring-rez-delay-eval:
+
+Delay Eval
+==========
+
+A config file must not read config while it is being loaded, directly or through
+a rez API that reads config, and rez raises an error if it does. To compute a
+setting from such an API, wrap a callable that takes no arguments in ``DelayEval``.
+Rez calls it when the setting is first referenced, after all config files are
+loaded:
+
+.. code-block:: python
+
+   # in rezconfig.py
+   from rez.utils.filesystem import canonical_path
+
+   default_cachable_per_repository = DelayEval(lambda: {
+       canonical_path(r"P:\packages"): True,
+   })
+
+See :class:`.DelayEval`.
+
 .. _configuring-rez-commandline-line:
 
 Command Line Tool

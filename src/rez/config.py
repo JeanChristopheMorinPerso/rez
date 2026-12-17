@@ -7,7 +7,7 @@ from __future__ import annotations
 from rez import __version__
 from rez.utils.data_utils import AttrDictWrapper, RO_AttrDictWrapper, \
     convert_dicts, cached_property, cached_class_property, LazyAttributeMeta, \
-    deep_update, ModifyList, DelayLoad
+    deep_update, ModifyList, DelayLoad, DelayEval
 from rez.utils.formatting import expandvars, expanduser
 from rez.utils.logging_ import get_debug_printer
 from rez.utils.scope import scoped_format
@@ -24,6 +24,7 @@ from inspect import ismodule
 import os
 import re
 import copy
+import threading
 from typing import Any, Protocol, TypeVar, TYPE_CHECKING
 
 
@@ -623,6 +624,7 @@ class Config(object, metaclass=LazyAttributeMeta):
         self._sourced_filepaths: list[str] | None = None
         self.overrides = overrides or {}
         self.locked = locked
+        self._loading_thread: int | None = None
 
     def get(self, key: str, default=None):
         """Get the value of a setting."""
@@ -786,7 +788,7 @@ class Config(object, metaclass=LazyAttributeMeta):
         self.__dict__, other.__dict__ = other.__dict__, self.__dict__
 
     def _validate_key(self, key, value, key_schema):
-        if isinstance(value, DelayLoad):
+        if isinstance(value, (DelayLoad, DelayEval)):
             value = value.get_value()
 
         if type(key_schema) is type and issubclass(key_schema, Setting):
@@ -798,7 +800,22 @@ class Config(object, metaclass=LazyAttributeMeta):
 
     @cached_property
     def _data_without_overrides(self):
-        data, self._sourced_filepaths = _load_config_from_filepaths(self.filepaths)
+        # A config file that reads config while it is being loaded (directly,
+        # or through a rez API such as canonical_path) would otherwise recurse
+        # forever, since nothing is cached until loading finishes.
+        thread_id = threading.get_ident()
+        if self._loading_thread == thread_id:
+            raise ConfigurationError(
+                "A config setting was read while config files were still "
+                "loading. To use a value derived from config (eg via rez APIs "
+                "such as canonical_path), wrap it in a DelayEval, "
+                "eg: DelayEval(lambda: ...)")
+
+        self._loading_thread = thread_id
+        try:
+            data, self._sourced_filepaths = _load_config_from_filepaths(self.filepaths)
+        finally:
+            self._loading_thread = None
         return data
 
     @cached_property
@@ -1013,7 +1030,8 @@ def _load_config_py(filepath: str) -> dict[str, Any]:
 
         rez_version=__version__,
         ModifyList=ModifyList,
-        DelayLoad=DelayLoad
+        DelayLoad=DelayLoad,
+        DelayEval=DelayEval
     )
 
     g = reserved.copy()

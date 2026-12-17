@@ -93,6 +93,29 @@ class DelayLoad(object):
             )
 
 
+class DelayEval(object):
+    """Used in config to compute a config value once all config files are
+    loaded, by calling ``func`` with no arguments.
+
+    This lets a config file use rez APIs that read config, such as
+    :func:`rez.utils.filesystem.canonical_path`.
+    """
+    def __init__(self, func) -> None:
+        self.func = func
+
+    def __str__(self) -> str:
+        name = getattr(self.func, "__qualname__", repr(self.func))
+        return "%s(%s)" % (self.__class__.__name__, name)
+
+    def get_value(self):
+        try:
+            return self.func()
+        except Exception as e:
+            raise ValueError(
+                "Error in %s: %s: %s" % (self, e.__class__.__name__, str(e))
+            ) from e
+
+
 def remove_nones(**kwargs):
     """Return diict copy with nones removed.
     """

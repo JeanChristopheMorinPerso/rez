@@ -299,6 +299,36 @@ class TestConfig(TestBase):
                 print(error.stdout)
                 raise
 
+    def test_delay_load_callable(self) -> None:
+        """Test a config file calling rez APIs that read config (#2104)."""
+        import tempfile
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(functools.partial(shutil.rmtree, tmpdir))
+        repo = os.path.join(tmpdir, "Pkgs")
+
+        def load(name, value_expr):
+            filepath = os.path.join(tmpdir, name + ".py")
+            with open(filepath, "w") as f:
+                f.write(
+                    "from rez.utils.filesystem import canonical_path\n"
+                    "default_cachable_per_repository = %s\n" % value_expr
+                )
+            # load as the global config, as canonical_path reads it on Windows
+            c = Config([self.root_config_file, filepath], locked=True)
+            with _replace_config(c), \
+                    unittest.mock.patch.object(sys, "platform", "win32"):
+                return (rez.config.config.default_cachable_per_repository,
+                        canonical_path(repo))
+
+        from rez.utils.filesystem import canonical_path
+        value, expected_key = load(
+            "delayed", "DelayEval(lambda: {canonical_path(%r): True})" % repo)
+        self.assertEqual(value, {expected_key: True})
+
+        # without DelayEval: a clear error rather than infinite recursion
+        with self.assertRaisesRegex(ConfigurationError, "DelayEval"):
+            load("direct", "{canonical_path(%r): True}" % repo)
+
     def test_9_json_only_environment_variable(self) -> None:
         """Test the error when a JSON-only setting uses its plain env var."""
         for key in ("package_orderers", "pip_install_remaps"):
