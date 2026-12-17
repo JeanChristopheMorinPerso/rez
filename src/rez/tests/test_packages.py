@@ -669,6 +669,28 @@ class TestPackages(TestBase, TempdirMixin):
         i = repo.unignore_package(pkg_name, pkg_version)
         self.assertEqual(i, -1)
 
+    def test_per_repository_settings_non_canonical_keys(self) -> None:
+        """default_*_per_repository keys match without canonical_path."""
+        # equivalent to the repository location, but not its canonical form
+        key = os.path.join(self.py_packages_path, "subdir", os.pardir)
+        self.update_settings({
+            "default_cachable": False,
+            "default_cachable_per_repository": {key: True},
+            "default_relocatable": False,
+            "default_relocatable_per_repository": {key: True},
+        })
+        package = get_package("versioned", "3.0")
+        self.assertTrue(package.is_cachable)
+        self.assertTrue(package.is_relocatable)
+
+        # an exact match wins over a key that only matches once canonicalised
+        location = package.repository.location
+        self.update_settings({
+            "default_cachable_per_repository": {key: False, location: True},
+        })
+        package = get_package("versioned", "3.0")
+        self.assertTrue(package.is_cachable)
+
 
 class TestMemoryPackages(TestBase):
     def test_1_memory_variant_parent(self) -> None:

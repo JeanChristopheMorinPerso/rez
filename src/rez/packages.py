@@ -19,6 +19,7 @@ from rez.utils.resources import ResourceHandle, ResourceWrapper
 from rez.exceptions import PackageFamilyNotFoundError, ResourceError
 from rez.utils.logging_ import print_warning
 from rez.utils.typing import SupportsWrite
+from rez.utils.filesystem import canonical_path
 from rez.version import Version, VersionRange
 from rez.version import VersionedObject
 from rez.serialise import FileFormat
@@ -296,8 +297,8 @@ class Package(PackageBaseResourceWrapper):
             return self.relocatable
 
         if config.default_relocatable_per_repository:
-            value = config.default_relocatable_per_repository.get(
-                self.repository.location)
+            value = self._get_per_repository_value(
+                config.default_relocatable_per_repository)
             if value is not None:
                 return value
 
@@ -316,11 +317,8 @@ class Package(PackageBaseResourceWrapper):
             return self.cachable
 
         if config.default_cachable_per_repository:
-            # TODO: The location of filesystem repository is canonical path,
-            #   so if the path in `default_cachable_per_repository` isn't
-            #   canonical, this may return false value e.g. on Windows.
-            value = config.default_cachable_per_repository.get(
-                self.repository.location)
+            value = self._get_per_repository_value(
+                config.default_cachable_per_repository)
             if value is not None:
                 return value
 
@@ -333,6 +331,24 @@ class Package(PackageBaseResourceWrapper):
             return config.default_cachable
 
         return self.is_relocatable
+
+    def _get_per_repository_value(self, settings: dict[str, Any]) -> Any:
+        """Look up this package's repository in a ``*_per_repository`` setting.
+
+        Filesystem repository locations are canonical (see
+        :func:`canonical_path`), so keys are canonicalised before comparison.
+        An exact key match takes precedence; otherwise the first key in the
+        setting that canonicalises to the location wins.
+        """
+        location = self.repository.location
+        if location in settings:
+            return settings[location]
+
+        if self.repository.name() == "filesystem":
+            for key, value in settings.items():
+                if canonical_path(key) == location:
+                    return value
+        return None
 
     def iter_variants(self) -> Iterator[Variant]:
         """Iterate over the variants within this package, in index order.
