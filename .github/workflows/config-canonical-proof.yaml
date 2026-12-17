@@ -1,0 +1,33 @@
+name: config-canonical-proof
+# Proof harness for canonical_path() used inside rezconfig.py (see
+# .github/proof/config_canonical_path.py). Not meant to be merged.
+on:
+  push:
+    branches: ['canonical-config/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['windows-latest', 'ubuntu-24.04']
+        python-version: ['3.8', '3.13']
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      with:
+        python-version: ${{ matrix.python-version }}
+    - run: python -m pip install .
+    - name: reporter scenario (required)
+      run: python .github/proof/config_canonical_path.py reporter
+    - name: links_true scenario (informational)
+      continue-on-error: true
+      run: python .github/proof/config_canonical_path.py links_true
+    - name: raw scenario (informational)
+      continue-on-error: true
+      run: python .github/proof/config_canonical_path.py raw
