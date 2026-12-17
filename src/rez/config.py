@@ -9,6 +9,7 @@ from rez.utils.data_utils import AttrDictWrapper, RO_AttrDictWrapper, \
     convert_dicts, cached_property, cached_class_property, LazyAttributeMeta, \
     deep_update, ModifyList, DelayLoad
 from rez.utils.formatting import expandvars, expanduser
+from rez.utils.filesystem import canonical_path
 from rez.utils.logging_ import get_debug_printer
 from rez.utils.scope import scoped_format
 from rez.exceptions import ConfigurationError
@@ -1004,6 +1005,16 @@ def _replace_config(other):
 
 @lru_cache()
 def _load_config_py(filepath: str) -> dict[str, Any]:
+    def repository_key(path: str) -> str:
+        """Build a key for settings such as default_cachable_per_repository.
+
+        Matches the repository location rez compares against, without reading
+        the config being loaded. Honours resolve_links_on_windows only if this
+        file sets it before the call; otherwise uses the default (False).
+        """
+        return canonical_path(
+            path, resolve_links_on_windows=g.get("resolve_links_on_windows", False))
+
     reserved = dict(
         # Standard Python module variables
         # Made available from within the module,
@@ -1013,7 +1024,8 @@ def _load_config_py(filepath: str) -> dict[str, Any]:
 
         rez_version=__version__,
         ModifyList=ModifyList,
-        DelayLoad=DelayLoad
+        DelayLoad=DelayLoad,
+        repository_key=repository_key
     )
 
     g = reserved.copy()

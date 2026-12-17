@@ -8,7 +8,7 @@ test configuration settings
 import unittest
 from rez.tests.util import TestBase, TempdirMixin, restore_os_environ
 from rez.exceptions import ConfigurationError
-from rez.config import Config, get_module_root_config, _replace_config, _Deprecation, Setting
+from rez.config import config, Config, get_module_root_config, _replace_config, _Deprecation, Setting
 from rez.system import system
 from rez.utils.data_utils import RO_AttrDictWrapper
 from rez.packages import get_developer_package
@@ -18,6 +18,7 @@ import os.path
 import subprocess
 import functools
 import shutil
+import tempfile
 import sys
 import unittest.mock
 
@@ -298,6 +299,34 @@ class TestConfig(TestBase):
             except subprocess.CalledProcessError as error:
                 print(error.stdout)
                 raise
+
+    def test_repository_key(self) -> None:
+        """Test repository_key() in a config file on Windows.
+
+        canonical_path() reads resolve_links_on_windows on Windows, so calling
+        it from the config file being loaded recursed; repository_key() must
+        not, and must honour resolve_links_on_windows set earlier in the file.
+        """
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir)
+        real = os.path.join(tmpdir, "real")
+        link = os.path.join(tmpdir, "link")
+        os.mkdir(real)
+        os.symlink(real, link, target_is_directory=True)
+
+        def load(header):
+            filepath = os.path.join(tmpdir, "rezconfig_%d.py" % len(os.listdir(tmpdir)))
+            with open(filepath, "w") as f:
+                f.write(header + "\n" + "default_cachable_per_repository = {"
+                        "repository_key(%r): 'link', repository_key(%r): 'real'}\n"
+                        % (link, real))
+            c = Config([self.root_config_file, filepath], locked=True)
+            # load as the global config, as rez does with the studio rezconfig.py
+            with _replace_config(c), unittest.mock.patch.object(sys, "platform", "win32"):
+                return config.default_cachable_per_repository
+
+        self.assertEqual(sorted(load("").values()), ["link", "real"])
+        self.assertEqual(list(load("resolve_links_on_windows = True").values()), ["real"])
 
     def test_9_json_only_environment_variable(self) -> None:
         """Test the error when a JSON-only setting uses its plain env var."""

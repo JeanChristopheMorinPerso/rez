@@ -113,6 +113,27 @@ JSON formats are supported:
 
 See :class:`.DelayLoad`.
 
+.. _configuring-rez-repository-keys:
+
+Repository Keys
+===============
+
+Settings keyed by package repository, such as :data:`.default_cachable_per_repository`
+and :data:`.default_relocatable_per_repository`, match a repository by its canonical
+location, which on Windows is lowercased with backslash separators. In a Python config
+file, build these keys with ``repository_key``, which is available without an import:
+
+.. code-block:: python
+
+   default_cachable_per_repository = {
+       repository_key("N:/Packages/Studio"): True,
+   }
+
+``repository_key`` honours :data:`.resolve_links_on_windows` only when the same file sets
+it above the call; otherwise it uses the default, ``False``. Do not call
+:func:`rez.utils.filesystem.canonical_path` from a config file: on Windows it reads the
+config that is being loaded and recurses.
+
 .. _configuring-rez-commandline-line:
 
 Command Line Tool

@@ -233,6 +233,8 @@ default_relocatable_per_package = None
 # Set relocatable on a per-package-repository basis. Overrides
 # :data:`default_relocatable_per_package` and :data:`default_relocatable` for any repos
 # listed here.
+# In a Python config file, build keys with ``repository_key(path)`` so they match the
+# repository location on every platform (see :ref:`configuring-rez-repository-keys`).
 #
 # Example:
 #
@@ -275,6 +277,8 @@ default_cachable_per_package = None
 
 # Set cachable on a per-package-repository basis. Overrides
 # :data:`default_cachable_per_package` and :data:`default_cachable` for any repos listed here.
+# In a Python config file, build keys with ``repository_key(path)`` so they match the
+# repository location on every platform (see :ref:`configuring-rez-repository-keys`).
 #
 # Example:
 #

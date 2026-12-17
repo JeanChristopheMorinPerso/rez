@@ -691,7 +691,8 @@ def _windows_realpath(path: str) -> str:
     return result
 
 
-def canonical_path(path: str, platform: "Platform | None" = None):
+def canonical_path(path: str, platform: "Platform | None" = None,
+                   resolve_links_on_windows: "bool | None" = None):
     """Return a normalised path suitable for identity comparison.
 
     Resolves symlinks (on non-Windows), lowercases on case-insensitive
@@ -713,6 +714,9 @@ def canonical_path(path: str, platform: "Platform | None" = None):
         path: Filepath being formatted
         platform: Indicates platform path is being formatted for.
             Defaults to current platform.
+        resolve_links_on_windows: Overrides the
+            :data:`resolve_links_on_windows` setting. When given, the config
+            is not read, so this is safe to call while config files load.
 
     Returns:
         str: Provided path, formatted for platform.
@@ -725,9 +729,11 @@ def canonical_path(path: str, platform: "Platform | None" = None):
     # We check sys.platform rather than the platform argument because this is
     # an OS-level behaviour of os.path.realpath, not a user-configurable choice.
     if sys.platform == "win32":
-        # Lazy import avoids a circular dependency (config imports filesystem).
-        from rez.config import config  # noqa: PLC0415
-        if config.resolve_links_on_windows:
+        if resolve_links_on_windows is None:
+            # Lazy import avoids a circular dependency (config imports filesystem).
+            from rez.config import config  # noqa: PLC0415
+            resolve_links_on_windows = config.resolve_links_on_windows
+        if resolve_links_on_windows:
             path = _windows_realpath(path)
         else:
             # Default: abspath preserves the caller's path form (drive-letter
