@@ -1947,7 +1947,8 @@ class ResolvedContext(object):
             # to match the repo location, which is always canonical.
             #
             location = os.path.join(bundle_path, repo_path)
-            location = canonical_path(location, platform_)
+            location = canonical_path(location, platform_,
+                                      resolve_links=config.resolve_links_on_windows)
             vars_["location"] = location
 
     @classmethod

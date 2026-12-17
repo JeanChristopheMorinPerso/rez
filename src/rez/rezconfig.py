@@ -146,6 +146,12 @@ package_definition_python_path = None
 # This setting is a no-op on non-Windows platforms, which always resolve
 # symlinks via ``os.path.realpath``.
 #
+# :func:`~rez.utils.filesystem.canonical_path` itself does not read this
+# setting (so config files can call it); it takes a ``resolve_links`` argument
+# instead. A config file that enables this setting and builds paths with
+# ``canonical_path``, e.g. for :data:`default_cachable_per_repository` keys,
+# should call ``canonical_path(path, resolve_links=True)``.
+#
 # .. versionadded:: 3.5.0
 resolve_links_on_windows = False
 

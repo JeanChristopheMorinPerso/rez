@@ -8,7 +8,7 @@ test configuration settings
 import unittest
 from rez.tests.util import TestBase, TempdirMixin, restore_os_environ
 from rez.exceptions import ConfigurationError
-from rez.config import Config, get_module_root_config, _replace_config, _Deprecation, Setting
+from rez.config import config, Config, get_module_root_config, _replace_config, _Deprecation, Setting
 from rez.system import system
 from rez.utils.data_utils import RO_AttrDictWrapper
 from rez.packages import get_developer_package
@@ -19,6 +19,7 @@ import subprocess
 import functools
 import shutil
 import sys
+import tempfile
 import unittest.mock
 
 import rez
@@ -298,6 +299,27 @@ class TestConfig(TestBase):
             except subprocess.CalledProcessError as error:
                 print(error.stdout)
                 raise
+
+    def test_canonical_path_in_config_file(self) -> None:
+        """A config file can call canonical_path on Windows without recursing."""
+        from rez.utils.filesystem import canonical_path
+
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir)
+        repo = os.path.join(tmpdir, "packages")
+        config_file = os.path.join(tmpdir, "rezconfig.py")
+        with open(config_file, "w") as f:
+            f.write("from rez.utils.filesystem import canonical_path\n"
+                    "default_cachable_per_repository = {canonical_path(%r): True}\n"
+                    % repo)
+
+        # Make it the global config, which canonical_path used to read on
+        # Windows while this file was still being evaluated (infinite recursion).
+        with _replace_config(Config([self.root_config_file, config_file])), \
+                unittest.mock.patch.object(sys, "platform", "win32"):
+            value = config.default_cachable_per_repository
+
+        self.assertEqual(value, {canonical_path(repo): True})
 
     def test_9_json_only_environment_variable(self) -> None:
         """Test the error when a JSON-only setting uses its plain env var."""

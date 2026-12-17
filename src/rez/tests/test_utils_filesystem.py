@@ -517,7 +517,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
         os.makedirs(target)
         os.symlink(target, link, target_is_directory=True)
 
-        result = canonical_path(link, platform=self._mock_windows_platform())
+        result = canonical_path(link, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, target.lower())
 
     def test_symlink_chain_resolved(self):
@@ -529,7 +530,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
         os.symlink(target, mid, target_is_directory=True)
         os.symlink(mid, link, target_is_directory=True)
 
-        result = canonical_path(link, platform=self._mock_windows_platform())
+        result = canonical_path(link, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, target.lower())
 
     def test_non_symlink_path_unchanged(self):
@@ -537,7 +539,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
         d = os.path.join(self.root, "plain_dir")
         os.makedirs(d)
 
-        result = canonical_path(d, platform=self._mock_windows_platform())
+        result = canonical_path(d, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, d.lower())
 
     def test_relative_symlink_resolved(self):
@@ -549,7 +552,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
         link = os.path.join(link_parent, "rel_link")
         os.symlink(os.path.join("..", "rel_target"), link, target_is_directory=True)
 
-        result = canonical_path(link, platform=self._mock_windows_platform())
+        result = canonical_path(link, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, target.lower())
 
     def test_intermediate_dir_symlink_resolved(self):
@@ -572,7 +576,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
         link = os.path.join(a_link, "b", "link_to_target")
         os.symlink(target, link, target_is_directory=True)
 
-        result = canonical_path(link, platform=self._mock_windows_platform())
+        result = canonical_path(link, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, target.lower())
 
     def test_nested_intermediate_symlink_resolved(self):
@@ -595,7 +600,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
         os.symlink(real_b, link_b, target_is_directory=True)
 
         test_path = os.path.join(link_a, "link_b", "target")
-        result = canonical_path(test_path, platform=self._mock_windows_platform())
+        result = canonical_path(test_path, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, target.lower())
 
     def test_long_path_symlink_resolved(self):
@@ -613,7 +619,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
         os.makedirs(target)
         os.symlink(target, link, target_is_directory=True)
 
-        result = canonical_path(link, platform=self._mock_windows_platform())
+        result = canonical_path(link, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, target.lower())
 
     def test_junction_resolved(self):
@@ -629,7 +636,8 @@ class TestCanonicalPathWindowsSymlinkResolution(TestBase, TempdirMixin):
 
         _create_junction(target, junction)
 
-        result = canonical_path(junction, platform=self._mock_windows_platform())
+        result = canonical_path(junction, platform=self._mock_windows_platform(),
+                                resolve_links=True)
         self.assertEqual(result, target.lower())
 
     def test_open_file_for_write_follows_junction(self):

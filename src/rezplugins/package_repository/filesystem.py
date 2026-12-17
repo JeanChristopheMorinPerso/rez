@@ -508,7 +508,8 @@ class FileSystemPackageRepository(PackageRepository):
 
         # ensure that differing case doesn't get interpreted as different repos
         # on case-insensitive platforms (eg windows)
-        location = canonical_path(location, platform_)
+        location = canonical_path(location, platform_,
+                                  resolve_links=config.resolve_links_on_windows)
 
         super(FileSystemPackageRepository, self).__init__(location, resource_pool)
 
@@ -825,7 +826,8 @@ class FileSystemPackageRepository(PackageRepository):
         #
         location = variables.get("location")
         if location is not None and location != self.location:
-            norm = canonical_path(location, platform_)
+            norm = canonical_path(location, platform_,
+                                  resolve_links=config.resolve_links_on_windows)
             if norm == self.location:
                 variables["location"] = self.location
         return super().make_resource_handle(resource_key, **variables)
@@ -848,7 +850,9 @@ class FileSystemPackageRepository(PackageRepository):
             # https://github.com/AcademySoftwareFoundation/rez/pull/957
             #
             if location != self.location:
-                location = canonical_path(location, platform_)
+                location = canonical_path(
+                    location, platform_,
+                    resolve_links=config.resolve_links_on_windows)
 
             if location != self.location:
                 # Final fallback: check physical identity. On Windows a

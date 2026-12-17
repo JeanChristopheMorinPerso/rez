@@ -362,8 +362,10 @@ def is_subdirectory(path_a, path_b) -> bool:
     Windows when :data:`resolve_links_on_windows` is enabled) so that containment
     is checked against the physical location, not the lexical spelling.
     """
-    path_a = canonical_path(path_a)
-    path_b = canonical_path(path_b)
+    from rez.config import config  # noqa: PLC0415
+
+    path_a = canonical_path(path_a, resolve_links=config.resolve_links_on_windows)
+    path_b = canonical_path(path_b, resolve_links=config.resolve_links_on_windows)
     try:
         relative = os.path.relpath(path_a, path_b)
     except ValueError:
@@ -691,7 +693,8 @@ def _windows_realpath(path: str) -> str:
     return result
 
 
-def canonical_path(path: str, platform: "Platform | None" = None):
+def canonical_path(path: str, platform: "Platform | None" = None,
+                   resolve_links: bool = False):
     """Return a normalised path suitable for identity comparison.
 
     Resolves symlinks (on non-Windows), lowercases on case-insensitive
@@ -713,6 +716,12 @@ def canonical_path(path: str, platform: "Platform | None" = None):
         path: Filepath being formatted
         platform: Indicates platform path is being formatted for.
             Defaults to current platform.
+        resolve_links: On Windows, resolve symlinks and junction points
+            (see :data:`resolve_links_on_windows`). Ignored on other
+            platforms, which always resolve symlinks. This function never
+            reads the config, so it is safe to call from a config file;
+            callers that must honour the setting pass
+            ``config.resolve_links_on_windows``.
 
     Returns:
         str: Provided path, formatted for platform.
@@ -725,9 +734,7 @@ def canonical_path(path: str, platform: "Platform | None" = None):
     # We check sys.platform rather than the platform argument because this is
     # an OS-level behaviour of os.path.realpath, not a user-configurable choice.
     if sys.platform == "win32":
-        # Lazy import avoids a circular dependency (config imports filesystem).
-        from rez.config import config  # noqa: PLC0415
-        if config.resolve_links_on_windows:
+        if resolve_links:
             path = _windows_realpath(path)
         else:
             # Default: abspath preserves the caller's path form (drive-letter
